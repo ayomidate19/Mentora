@@ -1,11 +1,14 @@
+import "server-only";
+import { accessSync, constants, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { AppError } from "./errors";
-import type { Profile, StudySet } from "./types";
+import type { Profile, StorageKind, StudySet } from "./types";
 
 interface Store {
-  kind: "supabase" | "local";
+  kind: StorageKind;
   list(learnerId: string): Promise<StudySet[]>;
   get(learnerId: string, id: string): Promise<StudySet | null>;
   insert(set: StudySet): Promise<void>;
@@ -29,8 +32,20 @@ export const isUuid = (value: string) => UUID.test(value);
 
 const shared = globalThis as typeof globalThis & { mentoraWrites?: Promise<unknown> };
 
+/** `.data/`, or the system's temporary folder on hosts whose disk is read-only, such as Vercel. */
+export function localRoot(cwd = process.cwd()): { kind: "local" | "temporary"; root: string } {
+  if (process.env.MENTORA_DATA_DIR) return { kind: "local", root: process.env.MENTORA_DATA_DIR };
+  const root = path.join(/* turbopackIgnore: true */ cwd, ".data");
+  try {
+    accessSync(existsSync(root) ? root : cwd, constants.W_OK);
+    return { kind: "local", root };
+  } catch {
+    return { kind: "temporary", root: path.join(/* turbopackIgnore: true */ tmpdir(), "mentora") };
+  }
+}
+
 function localStore(): Store {
-  const root = process.env.MENTORA_DATA_DIR || path.join(process.cwd(), ".data");
+  const { kind, root } = localRoot();
   const fileFor = (learnerId: string, id: string) => {
     if (!isUuid(learnerId) || !isUuid(id)) throw new AppError("Study set not found.", 404, "not_found");
     return path.join(/* turbopackIgnore: true */ root, learnerId, `${id}.json`);
@@ -65,7 +80,7 @@ function localStore(): Store {
   };
 
   return {
-    kind: "local",
+    kind,
     async list(learnerId) {
       if (!isUuid(learnerId)) return [];
       const dir = path.join(/* turbopackIgnore: true */ root, learnerId);
@@ -194,9 +209,16 @@ function supabaseStore(url: string, key: string): Store {
 
 export function getStore(): Store {
   const { SUPABASE_URL, SUPABASE_SECRET_KEY } = process.env;
-  return SUPABASE_URL && SUPABASE_SECRET_KEY
-    ? supabaseStore(SUPABASE_URL, SUPABASE_SECRET_KEY)
-    : localStore();
+  if (SUPABASE_URL && SUPABASE_SECRET_KEY) return supabaseStore(SUPABASE_URL, SUPABASE_SECRET_KEY);
+  if (SUPABASE_URL || SUPABASE_SECRET_KEY) {
+    // Saving somewhere else would look fine until the work disappeared.
+    throw new AppError(
+      "Saving is only half set up. Set both SUPABASE_URL and SUPABASE_SECRET_KEY on the server, or neither.",
+      503,
+      "storage_setup",
+    );
+  }
+  return localStore();
 }
 
 export async function requireSet(learnerId: string, id: string): Promise<StudySet> {

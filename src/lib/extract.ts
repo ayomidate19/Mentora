@@ -1,14 +1,17 @@
-import { extractText, getDocumentProxy } from "unpdf";
+// Runs in the browser, so hosts with small request limits (4.5 MB on Vercel) never see the file.
+// The server checks what it receives with `checkNotes`.
 import { AppError } from "./errors";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MIN_CHARS = 200;
 const MAX_CHARS = 200_000;
+const TOO_LONG = "Those notes are too long for one lesson. Upload one lecture or chapter at a time.";
 
 function tidy(text: string) {
   return text
     .replace(/\r\n?/g, "\n")
     .replace(/\u0000/g, "")
+    .toWellFormed()
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -32,6 +35,10 @@ export async function extractNotes(file: File): Promise<Notes> {
   let pageStarts: number[] | null = null;
 
   if (isPdf) {
+    // Loaded only when needed, because the PDF reader is large.
+    const { extractText, getDocumentProxy } = await import("unpdf").catch(() => {
+      throw new AppError("The PDF reader didn't load. Check your connection and try again.", 503, "offline");
+    });
     try {
       const pdf = await getDocumentProxy(bytes);
       try {
@@ -70,7 +77,21 @@ export async function extractNotes(file: File): Promise<Notes> {
     );
   }
   if (text.length > MAX_CHARS) {
-    throw new AppError("Those notes are too long for one lesson. Upload one lecture or chapter at a time.", 413);
+    throw new AppError(TOO_LONG, 413);
   }
   return { text, pageStarts };
+}
+
+/** Checks notes sent by the browser. Never changes the length, because `pageStarts` are offsets into the text. */
+export function checkNotes({ text, pageStarts }: Notes): Notes {
+  if (text.length > MAX_CHARS) throw new AppError(TOO_LONG, 413);
+  if (text.trim().length < MIN_CHARS) {
+    throw new AppError("Those notes are too short to build a lesson from. Add a few paragraphs.", 422);
+  }
+  const ordered = pageStarts?.every((at, i) => at <= text.length && (i === 0 ? at === 0 : at >= pageStarts[i - 1]));
+  if (pageStarts && (!pageStarts.length || !ordered)) {
+    throw new AppError("Those notes couldn't be read. Try uploading them again.");
+  }
+  // Postgres can't store null characters or broken surrogate pairs.
+  return { text: text.replace(/\u0000/g, " ").toWellFormed(), pageStarts };
 }

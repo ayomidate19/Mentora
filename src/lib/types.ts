@@ -221,9 +221,12 @@ export interface SetSummary {
   activity: string[];
 }
 
+/** "temporary" means files that the host can delete at any time. */
+export type StorageKind = "supabase" | "local" | "temporary";
+
 export interface Overview {
   aiMode: Mode;
-  storage: "supabase" | "local";
+  storage: StorageKind;
   sets: SetSummary[];
   /** Null when sessions and reminders can't be loaded. Lessons keep working without them. */
   profile: PublicProfile | null;

@@ -3,12 +3,13 @@
 import { FileText, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { AppError } from "@/lib/errors";
+import { extractNotes, MAX_FILE_BYTES } from "@/lib/extract";
 import type { PublicStudySet } from "@/lib/types";
-import { api, ApiError, useAction } from "./api";
+import { api, ApiError, sendJson, useAction } from "./api";
 import { useOverview } from "./app-shell";
 import { ErrorNote, Working } from "./ui";
 
-const MAX_BYTES = 10 * 1024 * 1024;
 const SAMPLE = "/samples/how-memory-works.pdf";
 
 export function UploadCard() {
@@ -24,14 +25,18 @@ export function UploadCard() {
     if (!/\.(pdf|txt)$/i.test(file.name)) {
       return setError(new ApiError("Upload a PDF or TXT file.", "type"));
     }
-    if (file.size > MAX_BYTES) {
+    if (file.size > MAX_FILE_BYTES) {
       return setError(new ApiError("That file is over 10 MB. Try one chapter at a time.", "size"));
     }
     setFileName(file.name);
     void run(async () => {
-      const body = new FormData();
-      body.set("file", file);
-      const set = await api<PublicStudySet>("/api/sets", { method: "POST", body });
+      const notes = await extractNotes(file).catch((e: unknown) => {
+        throw e instanceof AppError ? new ApiError(e.message, e.code) : e;
+      });
+      const set = await api<PublicStudySet>(
+        "/api/sets",
+        sendJson("POST", { fileName: file.name.slice(-300), ...notes }),
+      );
       void refresh();
       router.push(`/study/${set.id}`);
     });
@@ -112,6 +117,12 @@ export function UploadCard() {
           <p className="mt-5 border-t border-line pt-4 text-muted">
             Sample mode is on because no AI credentials are set. The sample lecture uses prewritten lessons and
             questions, but your grades and progress are real. The README explains how to turn on AI for your own notes.
+          </p>
+        )}
+        {overview?.storage === "temporary" && (
+          <p className="mt-5 border-t border-line pt-4 text-muted">
+            <strong className="text-text">Progress here is temporary.</strong> This copy of Mentora has no database, so
+            lessons and scores can disappear at any time. The README explains how to connect one.
           </p>
         )}
       </div>

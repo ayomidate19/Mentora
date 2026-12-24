@@ -1,11 +1,11 @@
 // The whole learner journey on the real service, storage and Anthropic SDK.
 // The "live" half talks to a local stand-in for the Claude API.
-import { mkdtemp, readFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractNotes } from "@/lib/extract";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkNotes, extractNotes } from "@/lib/extract";
 import { quoteIsInNotes } from "@/lib/ai";
 import { sampleLesson } from "@/lib/sample";
 import { weakTopics } from "@/lib/learning";
@@ -19,7 +19,7 @@ import {
   recordProgress,
   submitQuiz,
 } from "@/lib/service";
-import { getStore, requireSet } from "@/lib/store";
+import { getStore, localRoot, requireSet } from "@/lib/store";
 import type { Quiz } from "@/lib/types";
 
 const learner = "11111111-1111-4111-8111-111111111111";
@@ -29,6 +29,7 @@ const sample = async (ext: string) =>
 
 beforeAll(async () => {
   vi.stubEnv("SUPABASE_URL", "");
+  vi.stubEnv("SUPABASE_SECRET_KEY", "");
   vi.stubEnv("MENTORA_DATA_DIR", await mkdtemp(path.join(tmpdir(), "mentora-")));
 });
 
@@ -58,6 +59,49 @@ describe("extraction", () => {
     [new File(["%PDF-1.7 broken"], "a.pdf"), /couldn't open/],
   ])("explains what's wrong with bad file %#", async (file, message) => {
     await expect(extractNotes(file)).rejects.toThrow(message);
+  });
+});
+
+describe("notes sent by the browser", () => {
+  const text = "Plants make sugar from light. ".repeat(10);
+
+  it("accepts what extraction produces", async () => {
+    const notes = await extractNotes(await sample("pdf"));
+    expect(checkNotes(notes)).toEqual(notes);
+  });
+
+  it("replaces characters Postgres can't store without moving any page", () => {
+    const checked = checkNotes({ text: `\u0000\ud800${text}`, pageStarts: [0, 2] });
+    expect(checked).toEqual({ text: ` \ufffd${text}`, pageStarts: [0, 2] });
+  });
+
+  it.each([
+    [{ text: "short", pageStarts: null }, /too short/],
+    [{ text: "x".repeat(200_001), pageStarts: null }, /too long/],
+    [{ text, pageStarts: [] }, /couldn't be read/],
+    [{ text, pageStarts: [0, 50, 20] }, /couldn't be read/],
+    [{ text, pageStarts: [0, 9999] }, /couldn't be read/],
+  ])("rejects bad notes %#", (notes, message) => {
+    expect(() => checkNotes(notes)).toThrow(message);
+  });
+});
+
+describe("choosing where to save", () => {
+  afterEach(() => void vi.stubEnv("SUPABASE_SECRET_KEY", ""));
+
+  it("uses temporary storage, and says so, when the disk is read-only", async () => {
+    const saved = process.env.MENTORA_DATA_DIR;
+    vi.stubEnv("MENTORA_DATA_DIR", "");
+    const dir = await mkdtemp(path.join(tmpdir(), "readonly-"));
+    expect(localRoot(dir)).toEqual({ kind: "local", root: path.join(dir, ".data") });
+    await chmod(dir, 0o555);
+    expect(localRoot(dir)).toEqual({ kind: "temporary", root: path.join(tmpdir(), "mentora") });
+    vi.stubEnv("MENTORA_DATA_DIR", saved);
+  });
+
+  it("refuses a half-finished Supabase setup", () => {
+    vi.stubEnv("SUPABASE_SECRET_KEY", "test-only");
+    expect(() => getStore()).toThrow(/both SUPABASE_URL and SUPABASE_SECRET_KEY/);
   });
 });
 

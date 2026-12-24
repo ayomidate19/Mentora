@@ -19,6 +19,10 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiError("We couldn't reach Mentora. Check your connection and try again.", "offline");
   }
   const body = await response.json().catch(() => null);
+  // The host sends its own page, not JSON, when it stops a slow request.
+  if (response.status === 504 && !body?.error) {
+    throw new ApiError("That took too long and was stopped. Try again.", "timeout");
+  }
   if (!response.ok || !body) {
     throw new ApiError(body?.error ?? "Something went wrong. Try again.", body?.code ?? "unknown");
   }

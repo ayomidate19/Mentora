@@ -1,21 +1,30 @@
+import { z } from "zod";
 import { AppError } from "@/lib/errors";
-import { extractNotes, MAX_FILE_BYTES } from "@/lib/extract";
+import { checkNotes } from "@/lib/extract";
 import { handle, learnerId } from "@/lib/http";
 import { toPublic } from "@/lib/learning";
 import { createSet } from "@/lib/service";
 
 export const maxDuration = 300;
 
+// Room for the longest allowed notes in any script, and well under Vercel's 4.5 MB limit.
+const MAX_BODY_BYTES = 1_500_000;
+
+const Body = z.object({
+  fileName: z.string().min(1).max(300),
+  text: z.string(),
+  pageStarts: z.array(z.number().int().min(0)).nullable(),
+});
+
 export async function POST(request: Request) {
   return handle(async () => {
-    // Turn away oversized uploads before reading them into memory.
-    if (Number(request.headers.get("content-length") ?? 0) > MAX_FILE_BYTES + 100_000) {
-      throw new AppError("That file is over 10 MB. Try a smaller export or one chapter at a time.", 413);
+    // Turn away oversized requests before reading them into memory.
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+      throw new AppError("Those notes are too long for one lesson. Upload one lecture or chapter at a time.", 413);
     }
-    const form = await request.formData().catch(() => null);
-    const file = form?.get("file");
-    if (!(file instanceof File)) throw new AppError("Choose a PDF or TXT file to upload.");
-    const notes = await extractNotes(file);
-    return toPublic(await createSet(await learnerId(), file.name, notes));
+    const body = Body.safeParse(await request.json().catch(() => null));
+    if (!body.success) throw new AppError("Those notes couldn't be read. Reload the page and try again.");
+    const notes = checkNotes(body.data);
+    return toPublic(await createSet(await learnerId(), body.data.fileName, notes));
   });
 }

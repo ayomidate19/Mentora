@@ -26,7 +26,7 @@ Progress is saved between visits.
 
 ## Run it
 
-You need Node.js 24 or newer.
+You need Node.js 24.
 
 ```bash
 npm install
@@ -49,10 +49,10 @@ The default model, Claude Opus 5.6, needs an account with 30-day data retention.
 
 ### Turn on Supabase
 
-Without Supabase, progress is saved as files in `.data/`. That's fine on one machine, but most hosts wipe local files, so use Supabase when you deploy.
+Without Supabase, progress is saved as files in `.data/`. That's fine on one machine. On a host with a read-only disk, such as Vercel, Mentora falls back to temporary storage and says so on Home, so use Supabase when you deploy.
 
 1. Create a project and run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor.
-2. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in `.env.local`.
+2. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in `.env.local`. Set both or neither. With only one, Mentora shows an error instead of saving your work somewhere you don't expect.
 
 If you set this up before study sessions and reminders were added, run `schema.sql` again. It adds the `learner_profiles` table and leaves your data alone. Until you do, lessons keep working and the session and reminder pages say what's missing.
 
@@ -68,6 +68,68 @@ Voice needs no key or setup. It uses speech features built into the browser.
 ### Sample mode
 
 Sample mode lets anyone try the app without credentials. The lesson, questions, follow-ups, flashcards and three chat answers for one bundled lecture were written by hand, and the app labels them as samples. Grading, mastery and progress are real. If you upload other notes, Mentora tells you it needs credentials. With credentials set, an AI error is shown as an error and never replaced with sample content.
+
+## Deploy to Vercel
+
+Mentora runs on Vercel, including the free Hobby plan. Vercel detects Next.js, so there is no `vercel.json`. Without any variables, the deployed site runs in sample mode with temporary storage.
+
+### 1. Prepare the database
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Open the SQL editor, paste in [`supabase/schema.sql`](supabase/schema.sql) and run it.
+3. Copy the project URL from the **Connect** dialog, and a secret key (`sb_secret_...`) from **Settings > API Keys**. Don't use the publishable key, because the tables block it.
+
+### 2. Create an AI key
+
+Create a key at [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys). `ant auth login` only works on your own computer. Set a monthly spend limit in the Console before you share the site.
+
+### 3. Import the repository
+
+1. Push your latest code to GitHub.
+2. Go to [vercel.com/new](https://vercel.com/new) and sign in with GitHub.
+3. Pick the Mentora repository. If it isn't listed, choose **Adjust GitHub App Permissions**, give Vercel access to it and save.
+4. Keep the detected settings: the framework is **Next.js** and the root directory is the top of the repository. Leave the build settings alone.
+5. Add the environment variables below, then choose **Deploy**.
+
+### 4. Environment variables
+
+| Name | Needed for | Type in Vercel |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | AI on your own notes | Secret |
+| `SUPABASE_URL` | Saved progress | Config |
+| `SUPABASE_SECRET_KEY` | Saved progress | Secret |
+| `ANTHROPIC_MODEL` | Optional. Defaults to `claude-opus-5-6` | Config |
+| `MENTORA_SAMPLE_MODE` | Optional. `true` turns AI off | Config |
+
+- Add them for **Production**. If you leave out **Preview**, preview deployments run in sample mode and can't spend money or touch real data.
+- You can change them later under **Settings > Environment Variables**. A change only applies after you redeploy.
+- Never put `NEXT_PUBLIC_` in front of a name. That would copy the value into the browser code.
+
+### 5. Limit how often AI can be used
+
+Mentora has no sign-in, so anyone with the link can spend your AI credit. In the Vercel project, open **Firewall > Configure > + New Rule**:
+
+1. If **Request Path** starts with `/api/sets` **AND** **Method** equals `POST`.
+2. Then **Rate Limit**, fixed window, 10 minutes, 30 requests, by IP address.
+3. Save the rule, then **Review Changes > Publish**.
+
+Students on one school network can share an IP address, so raise the number for a classroom.
+
+### 6. Check it
+
+1. Open the site. The "Sample mode" badge and the "Progress here is temporary" note should both be gone.
+2. Upload your own PDF, take the quiz, and reload the page.
+3. Redeploy, open the site again, and check that the lesson is still there.
+
+If something fails, the reason is in the project's **Logs**.
+
+### What to know about the deployed copy
+
+- **Uploads:** the file is read in the browser and only its text is sent. That keeps the 10 MB limit, because Vercel rejects requests over 4.5 MB. The file itself never leaves the student's device.
+- **AI calls:** Vercel stops a request after 300 seconds on Hobby. Mentora gives up at 270 and shows a message, so the student can try again.
+- **Progress** belongs to one browser on one web address. A preview link and the live site don't share lessons.
+- **Without Supabase,** lessons and scores can disappear at any time. This is only suitable for a quick look at sample mode.
+- **Double requests:** if two tabs ask for the same quiz at once, Vercel may handle them on separate servers. You would pay for two AI calls, but only one quiz is saved.
 
 ## Demo flow (about 3 minutes)
 
@@ -115,11 +177,11 @@ One Next.js app. There is no separate backend, because route handlers cover ever
 
 ```
 Browser (React, Tailwind)
+   |-- extract.ts    PDF and TXT to text, before anything is sent
    |
 Route handlers       src/app/api
    |
 Service              src/lib/service.ts     the learner journey
-   |-- extract.ts    PDF and TXT to text
    |-- ai.ts         Claude calls and checks
    |-- learning.ts   grading, mastery, next step
    |-- sources.ts    finds the page and section of a quote
@@ -132,6 +194,7 @@ Service              src/lib/service.ts     the learner journey
 - Study sessions and reminders span lessons, so they live in one profile document per learner, saved the same way.
 - The server keeps the session clock, so a session finishes and is saved even if the tab is closed.
 - A score is saved before the AI adapts to it. If the AI fails, the score stays and you can try again.
+- `ai.ts` and `store.ts` import `server-only`, so the build fails if browser code ever pulls in the files that use the secrets.
 - Learners are identified by a random id in an httpOnly cookie, so there is no sign-up.
 
 ## Checks
@@ -148,7 +211,7 @@ The tests cover the whole journey in sample mode, and in live mode against a loc
 ## Limits
 
 - Progress belongs to one browser. Clearing cookies loses access to it. Supabase Auth would be the next step.
-- There is no rate limiting. Add it before sharing a public link with live AI, because every upload, flashcard set and chat question costs money.
+- The app itself has no rate limiting, and every upload, quiz, flashcard set and chat question costs money. Before you share a public link with live AI, set up the [firewall rule](#5-limit-how-often-ai-can-be-used).
 - Reminders appear only while Mentora is open.
 - Scanned PDFs without a text layer aren't supported.
 

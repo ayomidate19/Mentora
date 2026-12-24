@@ -1,3 +1,4 @@
+import "server-only";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -132,11 +133,17 @@ Rules:
 
 let client: Anthropic | undefined;
 
+// Hosts stop a request after `maxDuration` (300 seconds), so every try together has to fit inside it
+// with time left to save. The learner then gets a clear message instead of a dropped connection.
+const TIME_BUDGET_MS = 270_000;
+const MIN_TRY_MS = 15_000;
+const tooSlow = () => new AppError("The AI took too long to answer. Try again.", 504, "ai_timeout");
+
 type Effort = "low" | "medium";
 
 export const needsCredentials = () =>
   new AppError(
-    "This needs AI, and no AI credentials are set. Run `ant auth login` or set ANTHROPIC_API_KEY in .env.local, then restart Mentora. Everything else still works.",
+    "This needs AI, and no AI credentials are set. Set ANTHROPIC_API_KEY on the server and restart or redeploy Mentora (on your own computer, `ant auth login` works too). Everything else still works.",
     503,
     "needs_credentials",
   );
@@ -146,27 +153,33 @@ async function generate<S extends z.ZodType>(
   task: string,
   sourceText: string,
   effort: Effort = "medium",
+  deadline = Date.now() + TIME_BUDGET_MS,
 ): Promise<z.infer<S>> {
   if (aiMode() === "sample") throw needsCredentials();
+  const left = deadline - Date.now();
+  if (left < MIN_TRY_MS) throw tooSlow();
   client ??= new Anthropic({ timeout: 180_000, maxRetries: 1 });
   let response;
   try {
-    response = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16_000,
-      thinking: { type: "adaptive" },
-      system: SYSTEM,
-      // If a safety classifier declines, the API retries on its recommended fallback model.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort, format: betaZodOutputFormat(schema) },
-      messages: [
-        {
-          role: "user",
-          content: `<lecture_notes>\n${sourceText}\n</lecture_notes>\n\n${task}`,
-        },
-      ],
-    });
+    response = await client.beta.messages.create(
+      {
+        model: MODEL,
+        max_tokens: 16_000,
+        thinking: { type: "adaptive" },
+        system: SYSTEM,
+        // If a safety classifier declines, the API retries on its recommended fallback model.
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort, format: betaZodOutputFormat(schema) },
+        messages: [
+          {
+            role: "user",
+            content: `<lecture_notes>\n${sourceText}\n</lecture_notes>\n\n${task}`,
+          },
+        ],
+      },
+      { signal: AbortSignal.timeout(left) },
+    );
   } catch (error) {
     throw toAppError(error);
   }
@@ -203,8 +216,8 @@ function toAppError(error: unknown): AppError {
   if (error instanceof Anthropic.RateLimitError) {
     return new AppError("The AI service is busy. Wait a minute and try again.", 503, "ai_busy");
   }
-  if (error instanceof Anthropic.APIConnectionTimeoutError) {
-    return new AppError("The AI took too long to answer. Try again.", 504, "ai_timeout");
+  if (error instanceof Anthropic.APIConnectionTimeoutError || error instanceof Anthropic.APIUserAbortError) {
+    return tooSlow();
   }
   if (error instanceof Anthropic.APIConnectionError) {
     return new AppError("We couldn't reach the AI service. Check your connection and try again.", 503, "ai_offline");
@@ -225,9 +238,10 @@ async function generateChecked<S extends z.ZodType, T>(
   check: (value: z.infer<S>) => T | null,
   effort?: Effort,
 ): Promise<T> {
+  const deadline = Date.now() + TIME_BUDGET_MS;
   for (let tries = 0; tries < 2; tries++) {
     try {
-      const result = check(await generate(schema, task, sourceText, effort));
+      const result = check(await generate(schema, task, sourceText, effort, deadline));
       if (result) return result;
     } catch (error) {
       if (!(error instanceof AppError) || error.code !== "ai_invalid" || tries === 1) throw error;
