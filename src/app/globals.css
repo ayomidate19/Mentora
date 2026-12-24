@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --canvas: #eef2ed;
+  --surface: #ffffff;
+  --line: #d3dad3;
+  --text: #1a1c1d;
+  --muted: #56605a;
+  --accent: #5443d6;
+  --accent-soft: #e6e3fb;
+  --danger: #b3301b;
+  --bar: #dfe5df;
+  --strong: #1a1c1d;
+  --on-strong: #fbf3e4;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #191b1c;
+  --surface: #212425;
+  --line: #3b4041;
+  --text: #f8f1e4;
+  --muted: #b0b5b2;
+  --accent: #a497ff;
+  --accent-soft: #35315a;
+  --danger: #ff9580;
+  --bar: #3b4041;
+  --strong: #fbf3e4;
+  --on-strong: #1a1c1d;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-bar: var(--bar);
+  --color-strong: var(--strong);
+  --color-on-strong: var(--on-strong);
+  /* Card colors stay the same in both themes and always carry ink text. */
+  --color-ink: #1a1c1d;
+  --color-cream: #fbf3e4;
+  --color-sun: #f4c64f;
+  --color-mint: #a9e3dc;
+  --color-coral: #f2705a;
+  --color-indigo: #7f6ff0;
+  --color-leaf: #a5cf55;
+  --font-sans: var(--font-barlow), system-ui, sans-serif;
+  --font-display: var(--font-antonio), "Arial Narrow", sans-serif;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-barlow), system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+button:not(:disabled),
+label[for],
+summary {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* On colored cards the accent ring would be hard to see. */
+.on-color :focus-visible,
+.on-color:focus-visible {
+  outline-color: #1a1c1d;
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.94) translateY(8px);
+    opacity: 0;
+  }
+}
+
+.pop {
+  animation: pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+/* Flashcard: both faces share one grid cell, so the card is as tall as its longest side. */
+.flip {
+  perspective: 1200px;
+}
+
+.flip-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+}
+
+.flip-inner > * {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+
+.flip-back,
+.flip-inner[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+
+@keyframes listening {
+  50% {
+    box-shadow: 0 0 0 1.1rem color-mix(in srgb, var(--color-coral) 25%, transparent);
+  }
+}
+
+.listening {
+  animation: listening 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
