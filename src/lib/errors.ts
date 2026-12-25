@@ -1,4 +1,4 @@
-/** An error whose message is safe and useful to show to the learner. */
+/** An error whose message is safe and useful to show to the user. */
 export class AppError extends Error {
   constructor(
     message: string,

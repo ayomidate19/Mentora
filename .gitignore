@@ -40,6 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# Mentora
+# ClueCloak
 !.env.example
+# Copied from node_modules by scripts/copy-ocr.mjs
+/public/ocr/
+# Local data files
 /.data/
